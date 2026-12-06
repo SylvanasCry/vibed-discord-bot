@@ -12,6 +12,12 @@
 # for encrypted voice communication.
 discord.py[voice]>=2.3.0
 
+# DAVE (end-to-end voice encryption) library pulled in by discord.py[voice].
+# davey 0.2.0 requires explicit prepare/execute transition calls that
+# discord.py 2.7.1 does not make, so the session never becomes ready and
+# listeners hear silence. Keep it below 0.2 until discord.py supports it.
+davey<0.2
+
 # Loads environment variables from a .env file into os.environ.
 # Keeps your bot token and configuration out of source control.
 python-dotenv>=1.0.0
