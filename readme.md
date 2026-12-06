@@ -248,16 +248,14 @@ vibed-discord-bot/
 ├── music/
 │   ├── song-one.mp3
 │   ├── song-two.flac
-│   └── album-folder/
-│       ├── track-01.mp3
-│       └── cover.jpg       ← album art (optional)
+│   └── cover.jpg           ← album art (optional)
 ├── bot.py
 ├── config.py
 ├── .env
 └── requirements.txt
 ```
 
-The bot scans subfolders too — organise your music however you like.
+The bot plays only the files at the top level of the folder; subfolders are ignored. To keep several collections, see [Multi-Folder Music Selection](#multi-folder-music-selection-optional).
 
 ### 7. Run the Bot
 
