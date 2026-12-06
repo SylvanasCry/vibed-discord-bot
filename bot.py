@@ -806,6 +806,10 @@ class PlayerControlsView(discord.ui.View):
 # flow through play_next() under asyncio.Lock for thread safety.
 # =======================================================================
 
+# Name of the folder picked with !switch, so it survives a restart.
+ACTIVE_FOLDER_FILE = Path(__file__).parent / "active_folder.txt"
+
+
 class RadioManager:
     """Holds all mutable radio state and the core playback / AFK logic."""
 
@@ -886,6 +890,7 @@ class RadioManager:
         # ---- Multi-folder selection ----
         self.active_folder_name: str | None = None
         self.active_folder_path: str | None = None
+        self._restore_active_folder()
 
         # ---- Track ratings (in-memory, loaded from DB on track change) ----
         self.ratings_db = RatingsDB(str(Path(__file__).parent / "ratings.db"))
@@ -904,6 +909,23 @@ class RadioManager:
         ):
             return self.active_folder_path
         return config.MUSIC_FOLDER
+
+    def _restore_active_folder(self) -> None:
+        """Select the folder saved by the last !switch, if it still exists."""
+        try:
+            name = ACTIVE_FOLDER_FILE.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            return
+        path = config.MUSIC_FOLDERS.get(name)
+        if not config.FOLDER_SELECTION_ENABLED or path is None:
+            log.warning(
+                "Saved music folder %r is not available – playing the default",
+                name,
+            )
+            return
+        self.active_folder_name = name
+        self.active_folder_path = path
+        log.info("Restored music folder: %s (%s)", name, path)
 
     # -------------------------------------------------------------------
     # Album art — tries embedded tags first, then common filenames
@@ -1894,6 +1916,10 @@ class RadioManager:
         old_name = self.active_folder_name
         self.active_folder_name = match
         self.active_folder_path = target_path
+        try:
+            ACTIVE_FOLDER_FILE.write_text(match, encoding="utf-8")
+        except OSError:
+            log.exception("Could not save the selected music folder")
 
         log.info(
             "Switched music folder: %s → %s (%s)",

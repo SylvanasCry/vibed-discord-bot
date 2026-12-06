@@ -17,7 +17,7 @@ It also turns every subfolder of MUSIC_LIBRARY_ROOT (set in .env) into a
 playlist for !folders / !switch, rescanned every 30 seconds, so a folder
 uploaded over SFTP shows up without a restart or MUSIC_FOLDERS_JSON edits.
 
-bot.py and the installed discord.py stay unchanged.
+The installed discord.py stays unchanged.
 """
 
 import json

@@ -20,6 +20,9 @@ music/*
 # SQLite ratings database
 ratings.db
 
+# Folder picked with !switch
+active_folder.txt
+
 # OS
 .DS_Store
 Thumbs.db
