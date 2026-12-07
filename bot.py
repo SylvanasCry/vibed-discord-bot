@@ -1398,18 +1398,33 @@ class RadioManager:
             int(self.volume * 100),
         )
 
+        self._track_duration = int(song_info.get("duration") or 0)
+        self._play_current_source()
+
+    def _play_current_source(self, start_at: int = 0) -> None:
+        """Start FFmpeg for the current track, at *start_at* seconds.
+
+        CALLERS MUST HOLD self._lock and ensure the voice client is connected.
+        """
+        if self.current_song_path is None or self.voice_client is None:
+            return
+
+        before_options = "-nostdin"
+        if start_at > 0:
+            before_options += f" -ss {start_at}"
+
         # FFmpeg source — converts any format to raw PCM for Discord
         source = discord.FFmpegPCMAudio(
             self.current_song_path,
-            before_options="-nostdin",
+            before_options=before_options,
             options="-vn -af aresample=48000",
         )
         source = discord.PCMVolumeTransformer(source, volume=self.volume)
 
         def after_playing(error: Exception | None) -> None:
             if self._suppress_after_callback:
-                # Reconnect/stop transitions explicitly drive the next track;
-                # ignore the callback so we don't race or double-advance.
+                # Reconnect/stop/seek transitions explicitly drive the next
+                # source; ignore the callback so the queue does not advance.
                 return
             if error:
                 log.error("Playback error: %s", error)
@@ -1423,8 +1438,48 @@ class RadioManager:
         # Anchor the media-liveness check in check_channel_activity(): a voice
         # client can report "playing" indefinitely with no audio reaching
         # Discord, and the expected track length is what exposes it.
-        self._track_started_at = asyncio.get_running_loop().time()
-        self._track_duration = int(song_info.get("duration") or 0)
+        self._track_started_at = asyncio.get_running_loop().time() - start_at
+
+    async def seek(self, offset: int) -> bool:
+        """Restart the current track at *offset* seconds.
+
+        CALLERS MUST HOLD self._lock.  Returns False when there is nothing
+        to seek or the offset is past the end of the track.
+        """
+        if offset < 0 or self.current_song_path is None:
+            return False
+        if not (
+            self.voice_client
+            and self.voice_client.is_connected()
+            and (self.voice_client.is_playing() or self.voice_client.is_paused())
+        ):
+            return False
+
+        duration = int(
+            self.get_audio_info(self.current_song_path).get("duration") or 0
+        )
+        if duration > 0 and offset >= duration:
+            return False
+
+        self._track_duration = duration
+
+        # stop() fires after_playing(); suppress it so seeking does not also
+        # dequeue and start the next track.
+        self._suppress_after_callback = True
+        try:
+            self.voice_client.stop()
+            # Yield so discord.py finishes tearing down the old source before
+            # play() is called again.
+            await asyncio.sleep(0.2)
+        finally:
+            self._suppress_after_callback = False
+
+        if not (self.voice_client and self.voice_client.is_connected()):
+            return False
+
+        self._play_current_source(start_at=offset)
+        self._stall_since = None
+        return True
 
     async def _locked_play_next(self) -> None:
         """Acquire the lock, then call play_next()."""
@@ -2148,6 +2203,40 @@ def can_switch_folder(member: discord.Member | discord.User) -> bool:
     return is_admin(member)
 
 
+def parse_timecode(value: str) -> int | None:
+    """Parse ``83``, ``1:23``, or ``1:02:03`` into seconds.
+
+    Returns None for empty, negative, malformed, or out-of-range fields
+    (minutes/seconds must stay below 60 when a colon is present).
+    """
+    value = value.strip()
+    if not value:
+        return None
+
+    try:
+        if ":" not in value:
+            seconds = int(value)
+            return seconds if seconds >= 0 else None
+
+        parts = [int(part) for part in value.split(":")]
+    except ValueError:
+        return None
+
+    if any(part < 0 for part in parts):
+        return None
+    if len(parts) == 2:
+        minutes, seconds = parts
+        if seconds >= 60:
+            return None
+        return minutes * 60 + seconds
+    if len(parts) == 3:
+        hours, minutes, seconds = parts
+        if minutes >= 60 or seconds >= 60:
+            return None
+        return hours * 3600 + minutes * 60 + seconds
+    return None
+
+
 # =======================================================================
 # Voice reconnection — exponential backoff on unexpected disconnect
 # =======================================================================
@@ -2474,6 +2563,63 @@ async def skip(ctx: commands.Context) -> None:
             )
 
 
+@bot.command(name="timecode", aliases=["t"])
+async def seek_timecode(ctx: commands.Context, timestamp: str = "") -> None:
+    """Jump to a timestamp inside the current track.  Admin only."""
+    if not is_admin(ctx.author):
+        await ctx.send(
+            "❌ Admin only command!",
+            delete_after=config.AUTO_DELETE_TIMEOUT,
+        )
+        return
+
+    seconds = parse_timecode(timestamp)
+    if seconds is None:
+        await ctx.send(
+            f"❌ Usage: `{bot.command_prefix}timecode <M:SS|H:MM:SS|seconds>`",
+            delete_after=config.AUTO_DELETE_TIMEOUT,
+        )
+        return
+
+    song: str | None = None
+    error: str | None = None
+    async with radio._lock:
+        if (
+            not radio.current_song_path
+            or not radio.voice_client
+            or not (
+                radio.voice_client.is_playing()
+                or radio.voice_client.is_paused()
+            )
+        ):
+            error = "❌ Nothing is playing right now."
+        else:
+            duration = int(
+                radio.get_audio_info(radio.current_song_path).get("duration") or 0
+            )
+            if duration > 0 and seconds >= duration:
+                error = (
+                    f"❌ {RadioManager.format_duration(seconds)} is past the "
+                    f"end of the track "
+                    f"({RadioManager.format_duration(duration)})."
+                )
+            elif not await radio.seek(seconds):
+                error = "❌ Could not seek in the current track."
+            else:
+                song = radio.current_song
+
+    if error:
+        await ctx.send(error, delete_after=config.AUTO_DELETE_TIMEOUT)
+        return
+
+    position = RadioManager.format_duration(seconds)
+    await ctx.send(
+        f"⏩ Jumped to {position} in {song}",
+        delete_after=config.AUTO_DELETE_TIMEOUT,
+    )
+    log.info("Seek: %s to %s", song, position)
+
+
 @bot.command(name="refresh")
 async def refresh_embed(ctx: commands.Context) -> None:
     """Re-send the Now Playing embed.  Admin only."""
@@ -2657,6 +2803,7 @@ async def custom_help(ctx: commands.Context) -> None:
         f"**{prefix}now** — Show the currently playing song (anyone)",
         f"**{prefix}volume <0-100>** — Set playback volume (admin)",
         f"**{prefix}skip** — Skip to the next track (admin)",
+        f"**{prefix}timecode <M:SS>** — Jump to a timestamp in the current track (admin)",
         f"**{prefix}refresh** — Re-send the Now Playing embed (admin)",
         f"**{prefix}queue** — Show upcoming tracks (admin)",
         f"**{prefix}resume** — Resume playback after AFK leave (admin)",

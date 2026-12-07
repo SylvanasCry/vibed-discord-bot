@@ -22,6 +22,7 @@ A 24/7 Discord music bot that plays audio files from a local folder as a continu
 | **Embed button controls** | The Now Playing embed includes optional [NEXT] [PREV] and [PAUSE/PLAY] buttons. Click to skip, go back, or pause — no commands needed. The PREV/NEXT buttons can be hidden entirely via `.env` for admin-only skipping. |
 | **Democratic voting** | When 2+ people are listening and PREV/NEXT buttons are enabled, those buttons trigger a 10-second vote (≥75% YES required). Solo listeners skip/pause freely with no vote. The PAUSE/PLAY button is hidden when multiple people are in the channel. |
 | **Track history** | The bot remembers the last 50 tracks played. The PREV button pops the most recent track back into the queue. |
+| **Timecode seek** | `!timecode 1:23` (or `!t 83`) restarts the current track at that offset without skipping it, using FFmpeg's input seek. |
 | **Auto-delete chat replies** | All bot confirmation, error, and vote-result messages automatically delete after 20 seconds to keep the channel tidy. |
 | **Admin permission system** | State-changing commands (!skip, !volume, etc.) are restricted to users with a specific role, the Administrator permission, or everyone (if ADMIN_ROLE_ID=0). |
 | **Graceful shutdown** | Handles Ctrl+C and SIGTERM cleanly — disconnects from voice, cancels background tasks, and exits without leaving stale state. |
@@ -34,6 +35,7 @@ A 24/7 Discord music bot that plays audio files from a local folder as a continu
 | `!now` | Everyone | Shows the currently playing song and volume |
 | `!volume <0-100>` | Admin | Sets playback volume (applies to next song) |
 | `!skip` | Admin | Skips to the next track |
+| `!timecode <M:SS>` / `!t` | Admin | Jumps to a timestamp in the current track (`83`, `1:23`, or `1:02:03`) |
 | `!refresh` | Admin | Re-sends the Now Playing embed |
 | `!queue` | Admin | Shows the next 10 upcoming tracks |
 | `!resume` | Admin | Rejoins the voice channel and resumes playback. Useful for starting the music before anyone else joins. |

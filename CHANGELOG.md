@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`!timecode` / `!t` seeks within the current track.** Restarts FFmpeg at the requested offset (`83`, `1:23`, or `1:02:03`) without dequeuing the next song. The old source's `after` callback is suppressed during the restart, and the media-liveness anchor is shifted by the offset so dead-audio detection still compares against the remaining playback window. Rejects offsets past the track's reported duration.
 - **A heartbeat log line every 5 minutes** (`Heartbeat: gateway_channel=… client=… playing=… listeners=…`). A wedged bot used to be indistinguishable from an idle one because both produce an empty journal.
 
 ### Changed
